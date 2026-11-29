@@ -338,9 +338,12 @@ REGLAS:
                     st.error("Error: API Key no configurada.")
                 else:
                     estado_box = st.empty()
-                    estado_box.info("⏳ Consultando con Aura...")
+                    estado_box.info("⏳ Razonando...")
                     try:
-                        client = genai.Client(api_key=clave_activa)
+                        client = genai.Client(
+                            api_key=clave_activa,
+                            http_options=types.HttpOptions(timeout=7000)
+                        )
                         history = []
                         for msg in st.session_state.messages[-4:]:
                             role = "model" if msg["role"] == "assistant" else "user"
@@ -353,55 +356,53 @@ REGLAS:
                             max_output_tokens=max_tokens
                         )
                         
-                        modelos_candidatos = ["gemini-3.8-flash", "gemini-2.5-flash", "gemini-2.0-flash"]
-                        respuesta_texto = None
-                        errores_modelos = []
+                        modelos_candidatos = []
+                        try:
+                            for m in client.models.list():
+                                nombre_m = getattr(m, "name", "")
+                                if nombre_m and "flash" in nombre_m.lower():
+                                    modelos_candidatos.append(nombre_m)
+                        except Exception:
+                            pass
                         
-                        for modelo_nombre in modelos_candidatos:
-                            logrado = False
-                            for intento in range(3):
-                                estado_box.info(f"⏳ Intentando con {modelo_nombre} (intento {intento + 1}/3)...")
-                                try:
-                                    response = client.models.generate_content(
-                                        model=modelo_nombre,
-                                        contents=history,
-                                        config=config
-                                    )
-                                    texto_recibido = getattr(response, "text", None)
-                                    if texto_recibido and texto_recibido.strip():
-                                        respuesta_texto = texto_recibido.strip()
-                                        logrado = True
-                                        break
-                                    else:
-                                        errores_modelos.append(f"{modelo_nombre}: respuesta vacía")
-                                        break
-                                except Exception as e:
-                                    detalle_e = str(e)
-                                    if intento < 2 and ("503" in detalle_e or "UNAVAILABLE" in detalle_e):
-                                        time.sleep(1.5 * (intento + 1))
-                                    else:
-                                        errores_modelos.append(f"{modelo_nombre}: {detalle_e[:140]}")
-                                        break
-                            if logrado:
-                                break
+                        if not modelos_candidatos:
+                            modelos_candidatos = ["gemini-3.8-flash", "gemini-2.0-flash"]
+                        
+                        respuesta_texto = None
+                        
+                        for modelo_nombre in modelos_candidatos[:3]:
+                            try:
+                                response = client.models.generate_content(
+                                    model=modelo_nombre,
+                                    contents=history,
+                                    config=config
+                                )
+                                texto_recibido = getattr(response, "text", None)
+                                if texto_recibido and texto_recibido.strip():
+                                    respuesta_texto = texto_recibido.strip()
+                                    break
+                            except Exception:
+                                continue
                         
                         estado_box.empty()
                         
                         if not respuesta_texto:
-                            respuesta_texto = "⚠️ Detalle técnico: " + " | ".join(errores_modelos)[:600]
+                            respuesta_texto = "📚 **Aura está procesando muchas consultas en este momento.** Intenta de nuevo en unos segundos."
                         
                         st.markdown(respuesta_texto)
                         st.session_state.messages.append({"role": "assistant", "avatar": "✨", "content": respuesta_texto})
                         
-                        if respuesta_texto and not respuesta_texto.startswith("⚠️"):
+                        if respuesta_texto and not respuesta_texto.startswith("📚"):
                             guardar_cache(prompt, respuesta_texto)
                         
                         registrar_consulta(prompt, respuesta_texto)
                         
-                    except Exception as e:
+                    except Exception:
                         estado_box.empty()
-                        st.error(f"Error: {str(e)[:200]}")
-                        registrar_consulta(prompt, f"ERROR: {str(e)[:200]}")
+                        respuesta_error = "📚 **Aura está procesando muchas consultas en este momento.** Intenta de nuevo en unos segundos."
+                        st.markdown(respuesta_error)
+                        st.session_state.messages.append({"role": "assistant", "avatar": "✨", "content": respuesta_error})
+                        registrar_consulta(prompt, "[SIN_RESPUESTA]")
 
 # ==========================================
 # 15. MODO PROFESOR
