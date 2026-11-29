@@ -7,13 +7,25 @@ import os
 import time
 import json
 import hashlib
+import random
 
 # ==========================================
 # 1. CONFIGURACIÓN INICIAL
 # ==========================================
 st.set_page_config(page_title="Aura - Tutora Virtual", page_icon="✨", layout="centered")
 
-api_key = st.secrets.get("gemini_api_key", None)
+def obtener_api_key():
+    bolsa = st.secrets.get("BOLSA_API_KEYS", [])
+    if isinstance(bolsa, (list, tuple)):
+        claves_validas = [str(k).strip() for k in bolsa if str(k).strip()]
+        if claves_validas:
+            return random.choice(claves_validas)
+    clave_unica = st.secrets.get("gemini_api_key", None)
+    if clave_unica and str(clave_unica).strip():
+        return str(clave_unica).strip()
+    return None
+
+api_key = obtener_api_key()
 
 ARCHIVO_BITACORA = "consultas_local.csv"
 ARCHIVO_CONOCIMIENTO = "vector_store.json"
@@ -321,11 +333,12 @@ REGLAS:
                     st.info("⚡ Respuesta recuperada de memoria")
                     st.rerun()
                 
-                if not api_key:
+                clave_activa = obtener_api_key()
+                if not clave_activa:
                     st.error("Error: API Key no configurada.")
                 else:
                     try:
-                        client = genai.Client(api_key=api_key)
+                        client = genai.Client(api_key=clave_activa)
                         history = []
                         for msg in st.session_state.messages[-4:]:
                             role = "model" if msg["role"] == "assistant" else "user"
