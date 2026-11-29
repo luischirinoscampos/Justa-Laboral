@@ -352,6 +352,7 @@ REGLAS:
                         )
                         
                         respuesta_texto = None
+                        ultimo_error = None
                         for intento in range(3):
                             try:
                                 response = client.models.generate_content(
@@ -362,15 +363,17 @@ REGLAS:
                                 respuesta_texto = response.text
                                 break
                             except Exception as e:
-                                if intento < 2 and ("503" in str(e) or "UNAVAILABLE" in str(e)):
+                                ultimo_error = str(e)
+                                if intento < 2 and ("503" in ultimo_error or "UNAVAILABLE" in ultimo_error):
                                     time.sleep(1)
                                 else:
-                                    respuesta_texto = "📚 **Aura está recibiendo muchas consultas.** Espera 1 minuto."
+                                    respuesta_texto = f"⚠️ Detalle técnico: {ultimo_error[:240]}"
+                                    break
                         
                         st.markdown(respuesta_texto)
                         st.session_state.messages.append({"role": "assistant", "avatar": "✨", "content": respuesta_texto})
                         
-                        if respuesta_texto and not respuesta_texto.startswith("📚"):
+                        if respuesta_texto and not respuesta_texto.startswith("⚠️"):
                             guardar_cache(prompt, respuesta_texto)
                         
                         registrar_consulta(prompt, respuesta_texto)
