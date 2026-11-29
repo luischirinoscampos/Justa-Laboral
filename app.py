@@ -367,7 +367,7 @@ REGLAS:
                 try:
                     client = genai.Client(
                         api_key=clave_activa,
-                        http_options=types.HttpOptions(timeout=12000)
+                        http_options=types.HttpOptions(timeout=15000)
                     )
 
                     history = []
@@ -383,23 +383,31 @@ REGLAS:
                         max_output_tokens=max_tokens
                     )
 
-                    modelos_a_probar = ["gemini-3.8-flash", "gemini-2.0-flash"]
-                    for modelo_nombre in modelos_a_probar:
-                        for _ in range(2):
-                            try:
-                                response = client.models.generate_content(
-                                    model=modelo_nombre,
-                                    contents=history,
-                                    config=config
-                                )
-                                texto_recibido = getattr(response, "text", None)
-                                if texto_recibido and texto_recibido.strip():
-                                    respuesta_texto = texto_recibido.strip()
-                                    break
-                            except Exception:
-                                time.sleep(0.8)
-                        if respuesta_texto:
-                            break
+                    modelos_candidatos = []
+                    try:
+                        for m in client.models.list():
+                            nombre_m = getattr(m, "name", "")
+                            if nombre_m and "flash" in nombre_m.lower():
+                                modelos_candidatos.append(nombre_m)
+                    except Exception:
+                        pass
+
+                    if not modelos_candidatos:
+                        modelos_candidatos = ["gemini-3.8-flash", "gemini-2.0-flash"]
+
+                    for modelo_nombre in modelos_candidatos[:3]:
+                        try:
+                            response = client.models.generate_content(
+                                model=modelo_nombre,
+                                contents=history,
+                                config=config
+                            )
+                            texto_recibido = getattr(response, "text", None)
+                            if texto_recibido and texto_recibido.strip():
+                                respuesta_texto = texto_recibido.strip()
+                                break
+                        except Exception:
+                            continue
 
                 except Exception:
                     respuesta_texto = None
