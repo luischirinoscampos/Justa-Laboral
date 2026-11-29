@@ -8,7 +8,6 @@ import time
 import json
 import hashlib
 import random
-import re
 
 # ==========================================
 # 1. CONFIGURACIÓN INICIAL
@@ -77,71 +76,22 @@ def guardar_cache(pregunta: str, respuesta: str):
     CACHE_RESPUESTAS[clave] = respuesta
 
 # ==========================================
-# 4. CARGA Y CONSULTA DEL REPOSITORIO JSON
+# 4. CARGA DEL CONOCIMIENTO
 # ==========================================
-def _extraer_fragmentos_json(obj, fragmentos):
-    if isinstance(obj, str):
-        texto = obj.strip()
-        if len(texto) > 20:
-            fragmentos.append(texto)
-    elif isinstance(obj, dict):
-        for v in obj.values():
-            _extraer_fragmentos_json(v, fragmentos)
-    elif isinstance(obj, list):
-        for item in obj:
-            _extraer_fragmentos_json(item, fragmentos)
-
 @st.cache_data
-def cargar_fragmentos_catedra():
-    if not os.path.exists(ARCHIVO_CONOCIMIENTO):
-        return []
-    try:
-        with open(ARCHIVO_CONOCIMIENTO, "r", encoding="utf-8") as f:
-            raw = f.read().strip()
-        if not raw:
-            return []
+def cargar_contexto_catedra():
+    if os.path.exists(ARCHIVO_CONOCIMIENTO):
         try:
-            data = json.loads(raw)
-            fragmentos = []
-            _extraer_fragmentos_json(data, fragmentos)
-            return fragmentos if fragmentos else [raw[:4000]]
-        except json.JSONDecodeError:
-            return [raw[:4000]]
-    except Exception:
-        return []
+            with open(ARCHIVO_CONOCIMIENTO, "r", encoding="utf-8") as f:
+                contenido = f.read()
+                if len(contenido) > 2500:
+                    return contenido[:2500] + "\n...[Contenido adicional disponible]"
+                return contenido
+        except Exception:
+            return ""
+    return ""
 
-FRAGMENTOS_JSON = cargar_fragmentos_catedra()
-
-def obtener_contexto_relevante(pregunta: str, max_chars: int = 2600) -> str:
-    if not FRAGMENTOS_JSON:
-        return ""
-    palabras = [p for p in re.findall(r"[a-záéíóúñ]{4,}", pregunta.lower())]
-    if not palabras:
-        return "\n\n".join(FRAGMENTOS_JSON[:3])[:max_chars]
-    
-    puntuados = []
-    for frag in FRAGMENTOS_JSON:
-        frag_low = frag.lower()
-        score = sum(1 for p in palabras if p in frag_low)
-        puntuados.append((score, frag))
-    
-    puntuados.sort(key=lambda x: x[0], reverse=True)
-    seleccionados = [frag for score, frag in puntuados if score > 0][:5]
-    if not seleccionados:
-        seleccionados = FRAGMENTOS_JSON[:3]
-    
-    acumulado = []
-    total = 0
-    for frag in seleccionados:
-        if total + len(frag) <= max_chars:
-            acumulado.append(frag)
-            total += len(frag)
-        else:
-            restante = max_chars - total
-            if restante > 120:
-                acumulado.append(frag[:restante] + "...")
-            break
-    return "\n\n".join(acumulado)
+CONTEXTO_BASE = cargar_contexto_catedra()
 
 # ==========================================
 # 5. REGISTRO EN CSV LOCAL
@@ -337,12 +287,11 @@ if not st.session_state.modo_profesor:
     # ==========================================
     # 13. SYSTEM INSTRUCTION
     # ==========================================
-    def get_system_instruction(contexto_relevante: str):
-        base_ctx = contexto_relevante if contexto_relevante else "Apóyate en la normativa y doctrina laboral vigente, especialmente la LOTTT."
+    def get_system_instruction():
         return f"""Eres Aura, tutora de Derecho del Trabajo del EDA creado por el Prof. Luis Ignacio Chirinos Campos.
 
-MATERIAL DE REFERENCIA DEL REPOSITORIO:
-{base_ctx}
+CONTEXTO:
+{CONTEXTO_BASE}
 
 REGLAS:
 - Sé clara, cálida y pedagógica.
@@ -389,21 +338,20 @@ REGLAS:
                     st.error("Error: API Key no configurada.")
                 else:
                     estado_box = st.empty()
-                    estado_box.info("⏳ Razonando...")
+                    estado_box.info("⏳ Consultando con Aura...")
                     try:
                         client = genai.Client(
                             api_key=clave_activa,
-                            http_options=types.HttpOptions(timeout=15000)
+                            http_options=types.HttpOptions(timeout=12000)
                         )
                         history = []
                         for msg in st.session_state.messages[-4:]:
                             role = "model" if msg["role"] == "assistant" else "user"
                             history.append(types.Content(role=role, parts=[types.Part.from_text(text=msg["content"])]))
                         
-                        contexto_pregunta = obtener_contexto_relevante(prompt)
                         max_tokens = calcular_max_tokens(prompt)
                         config = types.GenerateContentConfig(
-                            system_instruction=get_system_instruction(contexto_pregunta),
+                            system_instruction=get_system_instruction(),
                             temperature=0.2,
                             max_output_tokens=max_tokens
                         )
@@ -421,8 +369,10 @@ REGLAS:
                             modelos_candidatos = ["gemini-3.8-flash", "gemini-2.0-flash"]
                         
                         respuesta_texto = None
+                        errores_modelos = []
                         
                         for modelo_nombre in modelos_candidatos[:3]:
+                            estado_box.info(f"⏳ Probando {modelo_nombre}...")
                             try:
                                 response = client.models.generate_content(
                                     model=modelo_nombre,
@@ -433,28 +383,28 @@ REGLAS:
                                 if texto_recibido and texto_recibido.strip():
                                     respuesta_texto = texto_recibido.strip()
                                     break
-                            except Exception:
-                                continue
+                                else:
+                                    errores_modelos.append(f"{modelo_nombre}: respuesta vacía")
+                            except Exception as e:
+                                errores_modelos.append(f"{modelo_nombre}: {str(e)[:140]}")
                         
                         estado_box.empty()
                         
                         if not respuesta_texto:
-                            respuesta_texto = "📚 **Aura está procesando muchas consultas en este momento.** Intenta de nuevo en unos segundos."
+                            respuesta_texto = "⚠️ Detalle técnico: " + " | ".join(errores_modelos)[:600]
                         
                         st.markdown(respuesta_texto)
                         st.session_state.messages.append({"role": "assistant", "avatar": "✨", "content": respuesta_texto})
                         
-                        if respuesta_texto and not respuesta_texto.startswith("📚"):
+                        if respuesta_texto and not respuesta_texto.startswith("⚠️"):
                             guardar_cache(prompt, respuesta_texto)
                         
                         registrar_consulta(prompt, respuesta_texto)
                         
-                    except Exception:
+                    except Exception as e:
                         estado_box.empty()
-                        respuesta_error = "📚 **Aura está procesando muchas consultas en este momento.** Intenta de nuevo en unos segundos."
-                        st.markdown(respuesta_error)
-                        st.session_state.messages.append({"role": "assistant", "avatar": "✨", "content": respuesta_error})
-                        registrar_consulta(prompt, "[SIN_RESPUESTA]")
+                        st.error(f"Error: {str(e)[:200]}")
+                        registrar_consulta(prompt, f"ERROR: {str(e)[:200]}")
 
 # ==========================================
 # 15. MODO PROFESOR
