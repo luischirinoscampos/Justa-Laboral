@@ -358,21 +358,27 @@ REGLAS:
                         )
 
                         modelos_candidatos = []
+                        excluidos = ("image", "imagen", "audio", "tts", "live", "embedding", "veo", "aqa")
                         try:
                             for m in client.models.list():
                                 nombre_m = getattr(m, "name", "")
-                                if nombre_m and "flash" in nombre_m.lower():
-                                    modelos_candidatos.append(nombre_m)
+                                if not nombre_m:
+                                    continue
+                                low = nombre_m.lower()
+                                if "flash" in low and not any(ex in low for ex in excluidos):
+                                    if nombre_m not in modelos_candidatos:
+                                        modelos_candidatos.append(nombre_m)
                         except Exception:
                             pass
 
-                        if not modelos_candidatos:
-                            modelos_candidatos = ["gemini-2.5-flash", "gemini-2.0-flash"]
+                        for fallback in ["gemini-2.0-flash", "gemini-2.0-flash-lite", "gemini-1.5-flash"]:
+                            if fallback not in modelos_candidatos:
+                                modelos_candidatos.append(fallback)
 
                         respuesta_texto = None
                         errores_modelos = []
 
-                        for modelo_nombre in modelos_candidatos[:3]:
+                        for modelo_nombre in modelos_candidatos[:6]:
                             estado_box.info(f"⏳ Probando {modelo_nombre}...")
                             try:
                                 response = client.models.generate_content(
