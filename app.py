@@ -358,26 +358,37 @@ REGLAS:
                         errores_modelos = []
                         
                         for modelo_nombre in modelos_candidatos:
-                            estado_box.info(f"⏳ Intentando con {modelo_nombre}...")
-                            try:
-                                response = client.models.generate_content(
-                                    model=modelo_nombre,
-                                    contents=history,
-                                    config=config
-                                )
-                                texto_recibido = getattr(response, "text", None)
-                                if texto_recibido and texto_recibido.strip():
-                                    respuesta_texto = texto_recibido.strip()
-                                    break
-                                else:
-                                    errores_modelos.append(f"{modelo_nombre}: respuesta vacía")
-                            except Exception as e:
-                                errores_modelos.append(f"{modelo_nombre}: {str(e)[:140]}")
+                            logrado = False
+                            for intento in range(3):
+                                estado_box.info(f"⏳ Intentando con {modelo_nombre} (intento {intento + 1}/3)...")
+                                try:
+                                    response = client.models.generate_content(
+                                        model=modelo_nombre,
+                                        contents=history,
+                                        config=config
+                                    )
+                                    texto_recibido = getattr(response, "text", None)
+                                    if texto_recibido and texto_recibido.strip():
+                                        respuesta_texto = texto_recibido.strip()
+                                        logrado = True
+                                        break
+                                    else:
+                                        errores_modelos.append(f"{modelo_nombre}: respuesta vacía")
+                                        break
+                                except Exception as e:
+                                    detalle_e = str(e)
+                                    if intento < 2 and ("503" in detalle_e or "UNAVAILABLE" in detalle_e):
+                                        time.sleep(1.5 * (intento + 1))
+                                    else:
+                                        errores_modelos.append(f"{modelo_nombre}: {detalle_e[:140]}")
+                                        break
+                            if logrado:
+                                break
                         
                         estado_box.empty()
                         
                         if not respuesta_texto:
-                            respuesta_texto = "⚠️ Detalle técnico: " + " | ".join(errores_modelos)[:320]
+                            respuesta_texto = "⚠️ Detalle técnico: " + " | ".join(errores_modelos)[:600]
                         
                         st.markdown(respuesta_texto)
                         st.session_state.messages.append({"role": "assistant", "avatar": "✨", "content": respuesta_texto})
