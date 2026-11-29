@@ -8,6 +8,7 @@ import time
 import json
 import hashlib
 import random
+import re
 
 # ==========================================
 # 1. CONFIGURACIÓN INICIAL
@@ -76,22 +77,71 @@ def guardar_cache(pregunta: str, respuesta: str):
     CACHE_RESPUESTAS[clave] = respuesta
 
 # ==========================================
-# 4. CARGA DEL CONOCIMIENTO
+# 4. CARGA Y CONSULTA DEL REPOSITORIO JSON
 # ==========================================
-@st.cache_data
-def cargar_contexto_catedra():
-    if os.path.exists(ARCHIVO_CONOCIMIENTO):
-        try:
-            with open(ARCHIVO_CONOCIMIENTO, "r", encoding="utf-8") as f:
-                contenido = f.read()
-                if len(contenido) > 2500:
-                    return contenido[:2500] + "\n...[Contenido adicional disponible]"
-                return contenido
-        except Exception:
-            return ""
-    return ""
+def _extraer_fragmentos_json(obj, fragmentos):
+    if isinstance(obj, str):
+        texto = obj.strip()
+        if len(texto) > 20:
+            fragmentos.append(texto)
+    elif isinstance(obj, dict):
+        for v in obj.values():
+            _extraer_fragmentos_json(v, fragmentos)
+    elif isinstance(obj, list):
+        for item in obj:
+            _extraer_fragmentos_json(item, fragmentos)
 
-CONTEXTO_BASE = cargar_contexto_catedra()
+@st.cache_data
+def cargar_fragmentos_catedra():
+    if not os.path.exists(ARCHIVO_CONOCIMIENTO):
+        return []
+    try:
+        with open(ARCHIVO_CONOCIMIENTO, "r", encoding="utf-8") as f:
+            raw = f.read().strip()
+        if not raw:
+            return []
+        try:
+            data = json.loads(raw)
+            fragmentos = []
+            _extraer_fragmentos_json(data, fragmentos)
+            return fragmentos if fragmentos else [raw[:4000]]
+        except json.JSONDecodeError:
+            return [raw[:4000]]
+    except Exception:
+        return []
+
+FRAGMENTOS_JSON = cargar_fragmentos_catedra()
+
+def obtener_contexto_relevante(pregunta: str, max_chars: int = 2600) -> str:
+    if not FRAGMENTOS_JSON:
+        return ""
+    palabras = [p for p in re.findall(r"[a-záéíóúñ]{4,}", pregunta.lower())]
+    if not palabras:
+        return "\n\n".join(FRAGMENTOS_JSON[:3])[:max_chars]
+    
+    puntuados = []
+    for frag in FRAGMENTOS_JSON:
+        frag_low = frag.lower()
+        score = sum(1 for p in palabras if p in frag_low)
+        puntuados.append((score, frag))
+    
+    puntuados.sort(key=lambda x: x[0], reverse=True)
+    seleccionados = [frag for score, frag in puntuados if score > 0][:5]
+    if not seleccionados:
+        seleccionados = FRAGMENTOS_JSON[:3]
+    
+    acumulado = []
+    total = 0
+    for frag in seleccionados:
+        if total + len(frag) <= max_chars:
+            acumulado.append(frag)
+            total += len(frag)
+        else:
+            restante = max_chars - total
+            if restante > 120:
+                acumulado.append(frag[:restante] + "...")
+            break
+    return "\n\n".join(acumulado)
 
 # ==========================================
 # 5. REGISTRO EN CSV LOCAL
@@ -287,11 +337,12 @@ if not st.session_state.modo_profesor:
     # ==========================================
     # 13. SYSTEM INSTRUCTION
     # ==========================================
-    def get_system_instruction():
+    def get_system_instruction(contexto_relevante: str):
+        base_ctx = contexto_relevante if contexto_relevante else "Apóyate en la normativa y doctrina laboral vigente, especialmente la LOTTT."
         return f"""Eres Aura, tutora de Derecho del Trabajo del EDA creado por el Prof. Luis Ignacio Chirinos Campos.
 
-CONTEXTO:
-{CONTEXTO_BASE}
+MATERIAL DE REFERENCIA DEL REPOSITORIO:
+{base_ctx}
 
 REGLAS:
 - Sé clara, cálida y pedagógica.
@@ -342,16 +393,17 @@ REGLAS:
                     try:
                         client = genai.Client(
                             api_key=clave_activa,
-                            http_options=types.HttpOptions(timeout=7000)
+                            http_options=types.HttpOptions(timeout=15000)
                         )
                         history = []
                         for msg in st.session_state.messages[-4:]:
                             role = "model" if msg["role"] == "assistant" else "user"
                             history.append(types.Content(role=role, parts=[types.Part.from_text(text=msg["content"])]))
                         
+                        contexto_pregunta = obtener_contexto_relevante(prompt)
                         max_tokens = calcular_max_tokens(prompt)
                         config = types.GenerateContentConfig(
-                            system_instruction=get_system_instruction(),
+                            system_instruction=get_system_instruction(contexto_pregunta),
                             temperature=0.2,
                             max_output_tokens=max_tokens
                         )
