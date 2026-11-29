@@ -5,7 +5,6 @@ from datetime import datetime
 import pandas as pd
 import os
 import time
-import json
 import hashlib
 import random
 
@@ -15,17 +14,16 @@ import random
 st.set_page_config(page_title="Aura - Tutora Virtual", page_icon="✨", layout="centered")
 
 def obtener_api_key():
+    clave_unica = st.secrets.get("gemini_api_key", None)
+    if clave_unica and str(clave_unica).strip():
+        return str(clave_unica).strip()
+
     bolsa = st.secrets.get("BOLSA_API_KEYS", [])
     if isinstance(bolsa, (list, tuple)):
         claves_validas = [str(k).strip() for k in bolsa if str(k).strip()]
         if claves_validas:
             return random.choice(claves_validas)
-    clave_unica = st.secrets.get("gemini_api_key", None)
-    if clave_unica and str(clave_unica).strip():
-        return str(clave_unica).strip()
     return None
-
-api_key = obtener_api_key()
 
 ARCHIVO_BITACORA = "consultas_local.csv"
 ARCHIVO_CONOCIMIENTO = "vector_store.json"
@@ -59,21 +57,24 @@ def reiniciar_conversacion():
     st.session_state.profesor_autenticado = False
 
 # ==========================================
-# 3. CACHÉ DE RESPUESTAS
+# 3. CACHÉ DE RESPUESTAS (EN SESSION_STATE)
 # ==========================================
-CACHE_RESPUESTAS = {}
 CACHE_MAX = 200
 
-def obtener_cache(pregunta: str) -> str:
-    clave = hashlib.md5(pregunta.lower().encode()).hexdigest()
-    return CACHE_RESPUESTAS.get(clave)
+if "cache_respuestas" not in st.session_state:
+    st.session_state.cache_respuestas = {}
+
+def obtener_cache(pregunta: str):
+    clave = hashlib.md5(pregunta.lower().strip().encode()).hexdigest()
+    return st.session_state.cache_respuestas.get(clave)
 
 def guardar_cache(pregunta: str, respuesta: str):
-    clave = hashlib.md5(pregunta.lower().encode()).hexdigest()
-    if len(CACHE_RESPUESTAS) >= CACHE_MAX:
-        for k in list(CACHE_RESPUESTAS.keys())[:20]:
-            del CACHE_RESPUESTAS[k]
-    CACHE_RESPUESTAS[clave] = respuesta
+    clave = hashlib.md5(pregunta.lower().strip().encode()).hexdigest()
+    cache_dict = st.session_state.cache_respuestas
+    if len(cache_dict) >= CACHE_MAX and clave not in cache_dict:
+        for k in list(cache_dict.keys())[:20]:
+            del cache_dict[k]
+    cache_dict[clave] = respuesta
 
 # ==========================================
 # 4. CARGA DEL CONOCIMIENTO
@@ -83,7 +84,7 @@ def cargar_contexto_catedra():
     if os.path.exists(ARCHIVO_CONOCIMIENTO):
         try:
             with open(ARCHIVO_CONOCIMIENTO, "r", encoding="utf-8") as f:
-                contenido = f.read()
+                contenido = f.read().strip()
                 if len(contenido) > 2500:
                     return contenido[:2500] + "\n...[Contenido adicional disponible]"
                 return contenido
@@ -100,13 +101,13 @@ def registrar_consulta(pregunta: str, respuesta: str):
     ahora = datetime.now().strftime("%d-%m-%Y %H:%M:%S")
     pregunta_limpia = str(pregunta).replace("\n", " ").replace("\r", " ").replace(",", " ").strip()
     respuesta_limpia = str(respuesta).replace("\n", " ").replace("\r", " ").replace(",", " ").strip()
-    
+
     nuevo_registro = pd.DataFrame([{
         "Cuándo": ahora,
         "Qué preguntó": pregunta_limpia,
         "Respuesta de Aura": respuesta_limpia
     }])
-    
+
     try:
         if os.path.exists(ARCHIVO_BITACORA):
             nuevo_registro.to_csv(ARCHIVO_BITACORA, mode='a', header=False, index=False, encoding='utf-8')
@@ -124,12 +125,12 @@ st.markdown("""
     html, body, .stApp, .stAppViewContainer, .main, .block-container {
         background-color: #FFFFFF !important;
     }
-    
+
     /* Texto azul oscuro */
     p, span, li, label, .stMarkdown, h1, h2, h3, h4, div {
         color: #0A2540 !important;
     }
-    
+
     /* Header con identidad */
     .custom-header {
         text-align: center;
@@ -157,7 +158,7 @@ st.markdown("""
         color: #4A5568 !important;
         margin-top: 5px;
     }
-    
+
     /* Ocultar sidebar y elementos de Streamlit */
     [data-testid="stSidebar"] {
         display: none !important;
@@ -165,14 +166,14 @@ st.markdown("""
     #MainMenu, footer, header, [data-testid="stToolbar"] {
         display: none !important;
     }
-    
+
     /* Input del chat */
     [data-testid="stChatInput"] > div {
         background-color: #F8FAFC !important;
         border: 1px solid #CBD5E1 !important;
         border-radius: 12px !important;
     }
-    
+
     /* Botones */
     .stButton button {
         background-color: transparent !important;
@@ -187,7 +188,7 @@ st.markdown("""
         background-color: #F8FAFC !important;
         border-color: #0A2540 !important;
     }
-    
+
     /* Panel del profesor */
     .panel-profesor {
         margin-top: 20px;
@@ -247,11 +248,10 @@ with col_der:
 # 10. MODO NORMAL (CHAT)
 # ==========================================
 if not st.session_state.modo_profesor:
-    # Mostrar mensajes
     for message in st.session_state.messages:
         with st.chat_message(message["role"], avatar=message.get("avatar")):
             st.markdown(message["content"])
-    
+
     # ==========================================
     # 11. DETECCIÓN DE EVALUACIONES
     # ==========================================
@@ -259,17 +259,17 @@ if not st.session_state.modo_profesor:
         "examen", "evaluación", "prueba", "cuestionario",
         "dame la respuesta", "cuál es la opción", "respuesta correcta"
     ]
-    
+
     def es_intento_evaluacion(pregunta: str) -> bool:
         return any(palabra in pregunta.lower() for palabra in PALABRAS_EVALUACION)
-    
+
     # ==========================================
     # 12. LÓGICA DINÁMICA DE TOKENS
     # ==========================================
     def calcular_max_tokens(pregunta: str) -> int:
         pregunta_lower = pregunta.lower()
         palabras_largas = ["salario", "prestaciones", "contrato", "vacaciones", "utilidades"]
-        palabras_cortas = ["qué es", "defina", "brevemente", "dos líneas"]
+        palabras_cortas = ["qué es", "defina", "brevemente", "dos líneas", "en 2 lineas", "en una linea"]
         puntos = 0
         for p in palabras_largas:
             if p in pregunta_lower:
@@ -283,7 +283,7 @@ if not st.session_state.modo_profesor:
             return 1024
         else:
             return 2048
-    
+
     # ==========================================
     # 13. SYSTEM INSTRUCTION
     # ==========================================
@@ -294,29 +294,30 @@ CONTEXTO:
 {CONTEXTO_BASE}
 
 REGLAS:
-- Sé clara, cálida y pedagógica.
+- Sé clara, cálida, respetuosa y pedagógica.
+- Usa lenguaje incluyente y neutral cuando corresponda.
 - Usa **negritas** para conceptos clave.
 - NO ayudas a resolver exámenes.
 - NO uses fórmulas LaTeX ($$).
 - Responde de forma CONCISA pero completa.
 """
-    
+
     # ==========================================
     # 14. INPUT Y PROCESAMIENTO
     # ==========================================
     prompt = st.chat_input("Escribe tu consulta jurídica aquí...")
-    
+
     if prompt:
         ahora = time.time()
         if ahora - st.session_state.ultimo_envio < 15:
             st.warning(f"⏳ Espera {int(15 - (ahora - st.session_state.ultimo_envio))} segundos.")
         else:
             st.session_state.ultimo_envio = ahora
-            
+
             with st.chat_message("user", avatar="👤"):
                 st.markdown(prompt)
             st.session_state.messages.append({"role": "user", "avatar": "👤", "content": prompt})
-            
+
             with st.chat_message("assistant", avatar="✨"):
                 if es_intento_evaluacion(prompt):
                     respuesta = "📚 **Lo siento, no puedo ayudarte con evaluaciones.** Estoy para apoyar tu aprendizaje genuino."
@@ -324,15 +325,15 @@ REGLAS:
                     st.session_state.messages.append({"role": "assistant", "avatar": "✨", "content": respuesta})
                     registrar_consulta(prompt, "[BLOQUEADO]")
                     st.stop()
-                
+
                 cache = obtener_cache(prompt)
                 if cache:
                     st.markdown(cache)
                     st.session_state.messages.append({"role": "assistant", "avatar": "✨", "content": cache})
                     registrar_consulta(prompt, "[CACHÉ]")
                     st.info("⚡ Respuesta recuperada de memoria")
-                    st.rerun()
-                
+                    st.stop()
+
                 clave_activa = obtener_api_key()
                 if not clave_activa:
                     st.error("Error: API Key no configurada.")
@@ -342,20 +343,20 @@ REGLAS:
                     try:
                         client = genai.Client(
                             api_key=clave_activa,
-                            http_options=types.HttpOptions(timeout=12000)
+                            http_options=types.HttpOptions(timeout=15000)
                         )
                         history = []
                         for msg in st.session_state.messages[-4:]:
                             role = "model" if msg["role"] == "assistant" else "user"
                             history.append(types.Content(role=role, parts=[types.Part.from_text(text=msg["content"])]))
-                        
+
                         max_tokens = calcular_max_tokens(prompt)
                         config = types.GenerateContentConfig(
                             system_instruction=get_system_instruction(),
                             temperature=0.2,
                             max_output_tokens=max_tokens
                         )
-                        
+
                         modelos_candidatos = []
                         try:
                             for m in client.models.list():
@@ -364,13 +365,13 @@ REGLAS:
                                     modelos_candidatos.append(nombre_m)
                         except Exception:
                             pass
-                        
+
                         if not modelos_candidatos:
-                            modelos_candidatos = ["gemini-3.8-flash", "gemini-2.0-flash"]
-                        
+                            modelos_candidatos = ["gemini-2.5-flash", "gemini-2.0-flash"]
+
                         respuesta_texto = None
                         errores_modelos = []
-                        
+
                         for modelo_nombre in modelos_candidatos[:3]:
                             estado_box.info(f"⏳ Probando {modelo_nombre}...")
                             try:
@@ -387,20 +388,20 @@ REGLAS:
                                     errores_modelos.append(f"{modelo_nombre}: respuesta vacía")
                             except Exception as e:
                                 errores_modelos.append(f"{modelo_nombre}: {str(e)[:140]}")
-                        
+
                         estado_box.empty()
-                        
+
                         if not respuesta_texto:
                             respuesta_texto = "⚠️ Detalle técnico: " + " | ".join(errores_modelos)[:600]
-                        
+
                         st.markdown(respuesta_texto)
                         st.session_state.messages.append({"role": "assistant", "avatar": "✨", "content": respuesta_texto})
-                        
+
                         if respuesta_texto and not respuesta_texto.startswith("⚠️"):
                             guardar_cache(prompt, respuesta_texto)
-                        
+
                         registrar_consulta(prompt, respuesta_texto)
-                        
+
                     except Exception as e:
                         estado_box.empty()
                         st.error(f"Error: {str(e)[:200]}")
@@ -412,7 +413,7 @@ REGLAS:
 else:
     st.markdown('<div class="panel-profesor">', unsafe_allow_html=True)
     st.markdown("## 📋 Panel del Profesor")
-    
+
     if not st.session_state.profesor_autenticado:
         clave = st.text_input("Credencial docente:", type="password")
         if clave:
@@ -421,7 +422,7 @@ else:
                 st.rerun()
             else:
                 st.error("❌ Credencial incorrecta")
-        
+
         if st.button("← Volver al chat"):
             st.session_state.modo_profesor = False
             st.rerun()
@@ -435,10 +436,10 @@ else:
                 st.info("Bitácora vacía")
         else:
             st.info("Aún no hay registros")
-        
+
         if st.button("🔒 Cerrar sesión"):
             st.session_state.modo_profesor = False
             st.session_state.profesor_autenticado = False
             st.rerun()
-    
+
     st.markdown('</div>', unsafe_allow_html=True)
