@@ -337,6 +337,8 @@ REGLAS:
                 if not clave_activa:
                     st.error("Error: API Key no configurada.")
                 else:
+                    estado_box = st.empty()
+                    estado_box.info("⏳ Consultando con Aura...")
                     try:
                         client = genai.Client(api_key=clave_activa)
                         history = []
@@ -351,24 +353,31 @@ REGLAS:
                             max_output_tokens=max_tokens
                         )
                         
+                        modelos_candidatos = ["gemini-3.8-flash", "gemini-2.5-flash", "gemini-2.0-flash"]
                         respuesta_texto = None
-                        ultimo_error = None
-                        for intento in range(3):
+                        errores_modelos = []
+                        
+                        for modelo_nombre in modelos_candidatos:
+                            estado_box.info(f"⏳ Intentando con {modelo_nombre}...")
                             try:
                                 response = client.models.generate_content(
-                                    model='gemini-3.8-flash',
+                                    model=modelo_nombre,
                                     contents=history,
                                     config=config
                                 )
-                                respuesta_texto = response.text
-                                break
-                            except Exception as e:
-                                ultimo_error = str(e)
-                                if intento < 2 and ("503" in ultimo_error or "UNAVAILABLE" in ultimo_error):
-                                    time.sleep(1)
-                                else:
-                                    respuesta_texto = f"⚠️ Detalle técnico: {ultimo_error[:240]}"
+                                texto_recibido = getattr(response, "text", None)
+                                if texto_recibido and texto_recibido.strip():
+                                    respuesta_texto = texto_recibido.strip()
                                     break
+                                else:
+                                    errores_modelos.append(f"{modelo_nombre}: respuesta vacía")
+                            except Exception as e:
+                                errores_modelos.append(f"{modelo_nombre}: {str(e)[:140]}")
+                        
+                        estado_box.empty()
+                        
+                        if not respuesta_texto:
+                            respuesta_texto = "⚠️ Detalle técnico: " + " | ".join(errores_modelos)[:320]
                         
                         st.markdown(respuesta_texto)
                         st.session_state.messages.append({"role": "assistant", "avatar": "✨", "content": respuesta_texto})
@@ -379,8 +388,9 @@ REGLAS:
                         registrar_consulta(prompt, respuesta_texto)
                         
                     except Exception as e:
-                        st.error(f"Error: {str(e)[:100]}")
-                        registrar_consulta(prompt, f"ERROR: {str(e)[:100]}")
+                        estado_box.empty()
+                        st.error(f"Error: {str(e)[:200]}")
+                        registrar_consulta(prompt, f"ERROR: {str(e)[:200]}")
 
 # ==========================================
 # 15. MODO PROFESOR
