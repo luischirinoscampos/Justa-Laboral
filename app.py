@@ -339,7 +339,7 @@ REGLAS:
                     st.error("Error: API Key no configurada.")
                 else:
                     estado_box = st.empty()
-                    estado_box.info("⏳ Consultando con Aura...")
+                    estado_box.info("⏳ Razonando...")
                     try:
                         client = genai.Client(
                             api_key=clave_activa,
@@ -376,10 +376,8 @@ REGLAS:
                                 modelos_candidatos.append(fallback)
 
                         respuesta_texto = None
-                        errores_modelos = []
 
                         for modelo_nombre in modelos_candidatos[:6]:
-                            estado_box.info(f"⏳ Probando {modelo_nombre}...")
                             try:
                                 response = client.models.generate_content(
                                     model=modelo_nombre,
@@ -390,28 +388,28 @@ REGLAS:
                                 if texto_recibido and texto_recibido.strip():
                                     respuesta_texto = texto_recibido.strip()
                                     break
-                                else:
-                                    errores_modelos.append(f"{modelo_nombre}: respuesta vacía")
-                            except Exception as e:
-                                errores_modelos.append(f"{modelo_nombre}: {str(e)[:140]}")
+                            except Exception:
+                                continue
 
                         estado_box.empty()
 
                         if not respuesta_texto:
-                            respuesta_texto = "⚠️ Detalle técnico: " + " | ".join(errores_modelos)[:600]
+                            respuesta_texto = "📚 **Aura está procesando muchas consultas en este momento.** Intenta de nuevo en unos segundos."
 
                         st.markdown(respuesta_texto)
                         st.session_state.messages.append({"role": "assistant", "avatar": "✨", "content": respuesta_texto})
 
-                        if respuesta_texto and not respuesta_texto.startswith("⚠️"):
+                        if respuesta_texto and not respuesta_texto.startswith("📚"):
                             guardar_cache(prompt, respuesta_texto)
 
                         registrar_consulta(prompt, respuesta_texto)
 
-                    except Exception as e:
+                    except Exception:
                         estado_box.empty()
-                        st.error(f"Error: {str(e)[:200]}")
-                        registrar_consulta(prompt, f"ERROR: {str(e)[:200]}")
+                        respuesta_error = "📚 **Aura está procesando muchas consultas en este momento.** Intenta de nuevo en unos segundos."
+                        st.markdown(respuesta_error)
+                        st.session_state.messages.append({"role": "assistant", "avatar": "✨", "content": respuesta_error})
+                        registrar_consulta(prompt, "[SIN_RESPUESTA]")
 
 # ==========================================
 # 15. MODO PROFESOR
